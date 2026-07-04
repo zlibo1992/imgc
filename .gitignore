@@ -1,0 +1,30 @@
+# Python 字节码 / 缓存
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# 测试临时文件（pytest --basetemp=tmp 落点）
+tmp/
+
+# 打包产物
+dist/
+build/
+*.spec
+
+# 用户手动产物（真实文件，保留但不入库）
+test_3000x4000.jpg
+3000×4000图片压缩方案.png
+
+# 开发工具缓存/目录（不入库）
+.claude/
+.ruff_cache/
+.vscode/
+.idea/
+
+# 操作系统杂项
+Thumbs.db
+.DS_Store
+
+
+# git说明
+git_说明.md

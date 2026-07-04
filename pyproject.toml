@@ -1,0 +1,72 @@
+# -*- coding: utf-8 -*-
+# 图片极致压缩工具 —— 打包/安装元数据。
+#
+# 安装（可编辑，便于开发与测试）：pip install -e .
+# 安装后即可 `from imgc import compress`、`imgc-cli ...`、`imgc-gui`；
+# 保留 requirements.txt 作为不打包的纯依赖清单（pip install -r requirements.txt 仍可用）。
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "imgc"
+version = "0.1.0"
+description = "图片极致压缩工具：EXIF 转正 → 可选缩放 → 单次编码(JPEG/WEBP/AVIF/JXL/PNG/AUTO)"
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "MIT" }
+authors = [{ name = "imgc" }]
+keywords = ["image", "compression", "avif", "jxl", "webp", "pillow"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Topic :: Multimedia :: Graphics",
+    "Operating System :: Microsoft :: Windows",
+]
+dependencies = [
+    "Pillow>=10.0",
+]
+
+[project.optional-dependencies]
+# 按需安装：pip install -e ".[avif,jxl,perceptual,gui]"
+avif = ["pillow-avif-plugin>=1.4"]
+jxl = ["pillow-jxl-plugin>=1.2"]
+perceptual = ["numpy>=1.21", "scikit-image>=0.19"]
+mozjpeg = ["mozjpeg-lossless-optimization>=1.3"]
+heic = ["pillow-heif>=0.13"]
+gui = ["tkinterdnd2>=0.3"]
+# 一键装齐全部可选依赖（等价于 requirements.txt）
+all = [
+    "pillow-avif-plugin>=1.4",
+    "pillow-jxl-plugin>=1.2",
+    "numpy>=1.21",
+    "scikit-image>=0.19",
+    "mozjpeg-lossless-optimization>=1.3",
+    "pillow-heif>=0.13",
+    "tkinterdnd2>=0.3",
+]
+dev = ["pytest>=7.0"]
+
+[project.scripts]
+# 命令行入口：安装后直接 `imgc-cli 图.png ...`
+imgc-cli = "imgc.cli:main"
+
+[project.gui-scripts]
+# 图形界面入口：安装后直接 `imgc-gui`
+imgc-gui = "gui:main"
+
+[tool.setuptools]
+# imgc 为正式包；image_compress.py / gui.py 为根级门面模块（导入即用）
+packages = ["imgc"]
+py-modules = ["image_compress", "gui"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# 测试临时文件统一落到项目内 tmp/（--basetemp），不污染系统临时目录；
+# conftest.py 已把根目录注入 sys.path，pytest 可直接 `pytest` 运行
+addopts = "--basetemp=tmp"
+
+[tool.ruff.lint]
+# 默认规则集 E4/E7/E9 + F(pyflakes，抓真问题：未用 import/变量、未定义名等)。
+# E702(分号多语句)是本项目测试里的紧凑风格(`out = tmp_path/"out"; out.mkdir()`)，非问题，忽略。
+# 行长度 E501 默认未启用，中文注释不受限。
+ignore = ["E702"]

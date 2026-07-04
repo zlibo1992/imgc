@@ -1,0 +1,21 @@
+# 换行符规则:消除 Windows 上 LF/CRLF 警告,保证跨平台一致
+# 默认自动识别文本/二进制,文本文件统一用 LF
+* text=auto eol=lf
+
+# 二进制文件:git 不做换行符转换(避免图片等被损坏)
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.bmp   binary
+*.ico   binary
+*.icns  binary
+*.webp  binary
+*.avif  binary
+*.jxl   binary
+*.heic  binary
+*.heif  binary
+*.tiff  binary
+*.tif   binary
+*.zip   binary
+*.gz    binary
