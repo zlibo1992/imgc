@@ -44,7 +44,10 @@ def ssim_backend():
 def _to_luma_arr(img):
     """PIL 图 → 灰度 float32 numpy 数组（SSIM 在亮度通道上算，稳定且够用）。"""
     import numpy as np
-    return np.asarray(img.convert("L"), dtype=np.float32)
+    converted = img.convert("L")
+    arr = np.asarray(converted, dtype=np.float32)   # dtype 由 uint8→float32 必拷贝,可安全关闭
+    converted.close()
+    return arr
 
 
 def _block_ssim(a, b, win=8):

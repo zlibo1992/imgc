@@ -40,7 +40,7 @@ def load_user_presets(path=None):
     try:
         with open(path, "r", encoding="utf-8") as fp:
             data = json.load(fp)
-    except (FileNotFoundError, json.JSONDecodeError, OSError):
+    except (FileNotFoundError, ValueError, OSError):   # ValueError 含 JSONDecodeError + UnicodeDecodeError(非 UTF-8 文件)
         return {}
     if not isinstance(data, dict):
         return {}

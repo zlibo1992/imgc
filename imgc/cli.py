@@ -5,7 +5,7 @@ import sys
 
 from .batch import compress
 from .config import load_config
-from .constants import WM_POSITIONS
+from .constants import WM_POSITIONS, IS_PRO
 
 
 def main():
@@ -64,7 +64,7 @@ def main():
     wm = parser.add_argument_group("水印")
     wm.add_argument("--watermark", action="store_true", default=None, help="启用水印（需配合 --wm-text 或 --wm-image）")
     wm.add_argument("--wm-text", default=None, help="文字水印内容")
-    wm.add_argument("--wm-image", default=None, help="图片/Logo 水印（PNG 路径）")
+    wm.add_argument("--wm-image", default=None, help="图片/Logo 水印（PNG 路径）[暂不支持]")
     wm.add_argument("--wm-pos", dest="wm_position", default=None,
                     choices=WM_POSITIONS,
                     help="位置：九宫格或 tile 平铺")
@@ -74,11 +74,11 @@ def main():
     wm.add_argument("--wm-font-size", type=float, default=None, help="字号比例（占最短边）")
     wm.add_argument("--wm-color", default=None, help="文字颜色，如 #FFFFFF")
     wm.add_argument("--wm-stroke", type=int, default=None, help="描边宽 px")
-    wm.add_argument("--wm-scale", type=float, default=None, help="Logo 宽占图宽比例")
+    wm.add_argument("--wm-scale", type=float, default=None, help="Logo 宽占图宽比例 [暂不支持]")
     wm.add_argument("--wm-tile-density", type=float, default=None,
-                    help="平铺间距倍数：越小越密（1.5=密，2=默认，3=稀疏）")
+                    help="平铺间距倍数：越小越密（1.5=密，2=默认，3=稀疏）[暂不支持]")
     wm.add_argument("--wm-rotate", type=int, default=None,
-                    help="水印旋转角度 -90~90（平铺时常配 30° 防盗图斜铺）")
+                    help="水印旋转角度 -90~90（平铺时常配 30° 防盗图斜铺）[暂不支持]")
 
     # 元数据：互斥开关
     meta = parser.add_mutually_exclusive_group()
@@ -100,6 +100,29 @@ def main():
                        help="覆盖已存在的输出（默认）")
 
     args = parser.parse_args()
+
+    # 默认(未启用高级档):Logo/平铺密度/旋转参数会被压缩层 _enforce_community 复位,
+    # 此处显式告警,避免用户照着 --help 传入后静默失效。
+    if not IS_PRO:
+        _ignored_pro = []
+        if args.wm_image is not None:
+            _ignored_pro.append(('--wm-image', 'Logo 图片水印'))
+        if args.wm_scale is not None:
+            _ignored_pro.append(('--wm-scale', 'Logo 宽比例'))
+        if args.wm_tile_density is not None:
+            _ignored_pro.append(('--wm-tile-density', '平铺密度'))
+        if args.wm_rotate is not None:
+            _ignored_pro.append(('--wm-rotate', '旋转角度'))
+        if _ignored_pro:
+            print('⚠️ 以下参数暂不支持，已忽略：', file=sys.stderr)
+            for _flag, _desc in _ignored_pro:
+                print(f'     {_flag}（{_desc}）', file=sys.stderr)
+            print('     暂不支持：Logo 图片水印 / 平铺密度 / 旋转防盗图斜铺。', file=sys.stderr)
+
+    # lossless 与 target-kb 同时指定:lossless 优先(target_kb 被忽略),告警以免用户误以为体积目标生效
+    if args.lossless and args.target_kb:
+        print('⚠️ --lossless 与 --target-kb 同时指定：lossless 优先，--target-kb 将被忽略',
+              file=sys.stderr)
 
     # 命令行参数 → overrides（仅传用户显式指定的；布尔互斥项 None 表示未指定）
     overrides = {

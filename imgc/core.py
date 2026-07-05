@@ -3,12 +3,13 @@
 import base64
 import datetime
 import os
+import shutil
 import sys
 
 from PIL import Image, ImageOps
 
 from .config import load_config
-from .constants import _FORMAT_EXT, _LOSSLESS_FORMATS
+from .constants import _FORMAT_EXT, _LOSSLESS_FORMATS, _enforce_community
 from .encode import (_encode, _encode_animated, _encode_to_target, _prepare,
                      available_formats, collect_meta, resolve_auto_format)
 from .perceptual import encode_perceptual
@@ -25,11 +26,19 @@ class _SafeDict(dict):
 _ILLEGAL_NAME_CHARS = '<>:"/\\|?*'
 
 
+_WIN_RESERVED = frozenset({'CON', 'PRN', 'AUX', 'NUL'}
+                          | {f'COM{i}' for i in range(1, 10)}
+                          | {f'LPT{i}' for i in range(1, 10)})
+
+
 def _sanitize_stem(stem, fallback):
     """清理文件名非法字符（含路径分隔符，防路径遍历）。空串或清理后为空则用 fallback。"""
     for ch in _ILLEGAL_NAME_CHARS:
         stem = stem.replace(ch, "_")
-    return stem.strip() or fallback
+    stem = stem.rstrip('. ').strip()            # Windows 写盘会 trim 末尾点号/空白，主动清掉避免不一致
+    if stem.upper() in _WIN_RESERVED:
+        stem += '_'                            # CON → CON_，避开保留名
+    return stem or fallback
 
 
 def build_out_stem(template, orig_name, seq, pad, parent, now=None):
@@ -46,7 +55,7 @@ def build_out_stem(template, orig_name, seq, pad, parent, now=None):
 
 
 def _result_skipped(img_path, out_path, orig_bytes, reason):
-    """构造“跳过”结果：未写出新文件（larger）或复用已存在文件（exists）。"""
+    """构造"跳过"结果：未写出新文件（larger）或复用已存在文件（exists）。"""
     orig_kb = orig_bytes / 1024
     return {
         "input": img_path,
@@ -82,6 +91,8 @@ def compress_image(img_path, out_dir=None, config=None, config_path=None, out_na
     if out_dir is not None:
         cfg["out_dir"] = out_dir
 
+    cfg = _enforce_community(cfg)   # 单图 API 也走压缩层强制,与 compress() 一致(2.2)
+
     fmt_cfg = str(cfg["output_format"]).upper()
     if fmt_cfg != "AUTO" and fmt_cfg not in _FORMAT_EXT:
         raise ValueError(f"output_format 只能是 AUTO/{'/'.join(_FORMAT_EXT)}，收到：{cfg['output_format']}")
@@ -115,13 +126,18 @@ def compress_image(img_path, out_dir=None, config=None, config_path=None, out_na
 
     # 打开 → （AUTO 时先按内容定格式）→ 准备（转正/缩放）→ 编码
     animated = False
+    fmt = fmt_cfg  # 兜底:except KeyError 处理器引用 fmt,AUTO 模式下解析前抛错需有值
     try:
         with Image.open(img_path) as im:
             animated = bool(getattr(im, "is_animated", False))
             n_frames = getattr(im, "n_frames", 1) if animated else 1
             if fmt_cfg == "AUTO":
                 probe = ImageOps.exif_transpose(im) if cfg["auto_orient"] else im
-                fmt, lossless = resolve_auto_format(probe, cfg)
+                try:
+                    fmt, lossless = resolve_auto_format(probe, cfg)
+                finally:
+                    if probe is not im:             # exif_transpose 副本用完即关;im 仍由 with 管理
+                        probe.close()
                 cfg["lossless"] = lossless           # 让下游 _encode 走对应有损/无损分支
                 out_path = os.path.join(out, f"{out_stem}{_FORMAT_EXT[fmt]}")
                 if cfg.get("skip_existing") and os.path.exists(out_path):
@@ -156,7 +172,7 @@ def compress_image(img_path, out_dir=None, config=None, config_path=None, out_na
                     data, final_size = _encode_to_target(img, fmt, cfg, int(cfg["target_kb"] * 1024), meta)
                     used_q = None
                 elif cfg.get("perceptual") and fmt != "PNG":
-                    # 感知目标：搜出“看不出差别”的最低质量。无 SSIM 后端时回退固定质量。
+                    # 感知目标：搜出"看不出差别"的最低质量。无 SSIM 后端时回退固定质量。
                     res = encode_perceptual(img, fmt, cfg, meta, _encode)
                     if res is None:
                         data = _encode(img, fmt, cfg["quality"], cfg, meta)
@@ -167,15 +183,23 @@ def compress_image(img_path, out_dir=None, config=None, config_path=None, out_na
                     data = _encode(img, fmt, cfg["quality"], cfg, meta)
                     final_size = img.size
     except KeyError:
-        # 仅当该格式编码器确未安装时提示装插件；其余 KeyError（如 cfg 缺键）原样抛出，
+        # 仅当该格式编码器确未安装时提示装插件；其余 KeyError（如 cfg 缺键、AUTO 未解析到格式）原样抛出，
         # 避免把真实 bug 误报成"编码器不可用"。
-        if fmt not in available_formats():
+        if fmt not in available_formats() and fmt != "AUTO":
             raise RuntimeError(f"{fmt} 编码器不可用，请先安装对应插件"
                                f"（AVIF: pillow-avif-plugin；JXL: pillow-jxl-plugin）") from None
         raise
 
-    # 压后更大 → 放弃写出，保留原图（避免产出“越压越大”的废文件）
+    # 压后更大 → 保留原图。启用了重命名模板时,把原图按新名复制到输出路径(用原图扩展名,
+    # 因为内容是原图),保证输出集完整——否则跳过的文件会从重命名结果里消失。未重命名时
+    # 不复制(原图就在原地,无需 _compressed 重复)。
     if cfg.get("skip_if_larger") and len(data) >= orig_bytes:
+        if cfg.get("output_name"):
+            orig_ext = os.path.splitext(img_path)[1]
+            skip_path = os.path.join(out, f"{out_stem}{orig_ext}")
+            if not cfg.get("dry_run"):
+                shutil.copyfile(img_path, skip_path)
+            return _result_skipped(img_path, skip_path, orig_bytes, "larger")
         return _result_skipped(img_path, None, orig_bytes, "larger")
 
     # 写文件（最终压缩结果）。dry_run 预演模式只计算不写盘。
@@ -184,7 +208,7 @@ def compress_image(img_path, out_dir=None, config=None, config_path=None, out_na
         with open(out_path, "wb") as f:
             f.write(data)
 
-    # 可选：把“最终压缩结果”转 Base64 文本（体积已最小，text 里也最小）
+    # 可选：把"最终压缩结果"转 Base64 文本（体积已最小，text 里也最小）
     txt_path = None
     if cfg["make_text"] and not dry:
         txt_path = os.path.join(out, f"{out_stem}.txt")
@@ -212,7 +236,7 @@ def compress_image(img_path, out_dir=None, config=None, config_path=None, out_na
 # ===================== 收集待处理文件 =====================
 def collect_images(inputs, recursive, supported_exts):
     """把传入的文件/文件夹展开成图片文件列表。同一文件多次出现只保留一次
-   （按绝对路径去重）：CLI 重复传参、或“文件夹 + 其子文件夹”重叠时避免重复压缩。"""
+   （按绝对路径去重）：CLI 重复传参、或"文件夹 + 其子文件夹"重叠时避免重复压缩。"""
     exts = {e.lower() for e in supported_exts}
     files = []
     seen = set()
@@ -238,7 +262,7 @@ def collect_images(inputs, recursive, supported_exts):
         elif os.path.isfile(item):
             _add(item)
         else:
-            print(f"⚠️  跳过：找不到 {item}")
+            print(f"⚠️  跳过：找不到 {item}", file=sys.stderr)
     return files
 
 

@@ -27,8 +27,9 @@ def _safe_parse_config(path):
     """
     with open(path, "r", encoding="utf-8") as f:
         src = f.read()
-    if len(src) > _MAX_CONFIG_BYTES:
-        raise ValueError(f"{path}: 配置文件过大（{len(src)} 字节，上限 {_MAX_CONFIG_BYTES}），拒绝加载")
+    src_bytes = len(src.encode("utf-8"))
+    if src_bytes > _MAX_CONFIG_BYTES:
+        raise ValueError(f"{path}: 配置文件过大（{src_bytes} 字节，上限 {_MAX_CONFIG_BYTES}），拒绝加载")
     tree = ast.parse(src, filename=path)
     ns = {}
     for node in tree.body:

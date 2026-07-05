@@ -12,6 +12,7 @@ import io
 import json
 import os
 import queue
+import sys
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
@@ -21,7 +22,7 @@ from PIL import Image, ImageOps, ImageTk
 from imgc import compress, load_config
 from imgc.core import collect_images
 from imgc.encode import _encode, _prepare, _resample, collect_meta, resolve_auto_format
-from imgc.constants import _LOSSLESS_FORMATS
+from imgc.constants import _LOSSLESS_FORMATS, IS_PRO, _enforce_community
 from imgc.watermark import apply_watermark
 
 # 可选拖拽支持
@@ -236,7 +237,7 @@ class ImgcGUI:
         ttk.Button(bot, text="浏览", command=self._pick_out).grid(row=0, column=2)
         ttk.Checkbutton(bot, text="记住目录", variable=self.v["remember_out"],
                         command=self._save_settings).grid(row=0, column=3, padx=6)
-        ttk.Checkbutton(bot, text="预演(dry-run)不写盘", variable=self.v["dry_run"]).grid(row=0, column=4, padx=6)
+        ttk.Checkbutton(bot, text="预演不写盘", variable=self.v["dry_run"]).grid(row=0, column=4, padx=6)
         self.btn_run = ttk.Button(bot, text="开始压缩", command=self._run)
         self.btn_run.grid(row=0, column=5, padx=(6, 0))
         self.btn_stop = ttk.Button(bot, text="停止", command=self._cancel, state="disabled")
@@ -372,10 +373,11 @@ class ImgcGUI:
         # 文字
         ttk.Label(f, text="文字").grid(row=1, column=0, sticky="w")
         ttk.Entry(f, textvariable=self.v["wm_text"], width=30).grid(row=1, column=1, columnspan=5, sticky="we", padx=4)
-        # Logo
-        ttk.Label(f, text="Logo(PNG)").grid(row=2, column=0, sticky="w")
-        ttk.Entry(f, textvariable=self.v["wm_image"], width=24).grid(row=2, column=1, columnspan=4, sticky="we", padx=4)
-        ttk.Button(f, text="选图", command=self._pick_logo).grid(row=2, column=5, sticky="w")
+        # Logo 控件。默认藏起留干净界面;IS_PRO=1 时显示。
+        if IS_PRO:
+            ttk.Label(f, text="Logo(PNG)").grid(row=2, column=0, sticky="w")
+            ttk.Entry(f, textvariable=self.v["wm_image"], width=24).grid(row=2, column=1, columnspan=4, sticky="we", padx=4)
+            ttk.Button(f, text="选图", command=self._pick_logo).grid(row=2, column=5, sticky="w")
         # 左：位置九宫格（row 3-5, col 0-1）；右：三排参数（row 3-5, col 2-5）并排
         ttk.Label(f, text="位置", foreground="#666").grid(row=3, column=0, sticky="nw", pady=(2, 0))
         self._build_pos_picker(f).grid(row=3, column=1, rowspan=3, sticky="w", padx=4, pady=(2, 0))
@@ -386,23 +388,26 @@ class ImgcGUI:
         ttk.Label(f, text="颜色", foreground="#666").grid(row=3, column=4, sticky="w", padx=(10, 0), pady=(2, 0))
         self._color_btn = tk.Button(f, text="██ #FFFFFF", bg="#FFFFFF", relief="flat", command=self._pick_color)
         self._color_btn.grid(row=3, column=5, sticky="w", pady=(2, 0))
-        # 右侧第二排：字号比例 / Logo宽比例
+        # 右侧第二排：字号比例(基础) / Logo宽比例(IS_PRO=1 时显示,2.2)
         ttk.Label(f, text="字号比例").grid(row=4, column=2, sticky="w")
         ttk.Spinbox(f, from_=0.01, to=0.5, increment=0.01, textvariable=self.v["wm_font_size"],
                     width=6, command=self._refresh_preview).grid(row=4, column=3, sticky="w", padx=4)
-        ttk.Label(f, text="Logo宽比例", foreground="#666").grid(row=4, column=4, sticky="w", padx=(10, 0))
-        ttk.Spinbox(f, from_=0.02, to=1.0, increment=0.01, textvariable=self.v["wm_scale"],
-                    width=6, command=self._refresh_preview).grid(row=4, column=5, sticky="w")
-        # 右侧第三排：平铺密度 / 旋转角度（平铺时生效，防盗图斜铺）
-        ttk.Label(f, text="平铺密度").grid(row=5, column=2, sticky="w")
-        ttk.Spinbox(f, from_=1.2, to=5.0, increment=0.1, textvariable=self.v["wm_tile_density"],
-                    width=6, command=self._refresh_preview).grid(row=5, column=3, sticky="w", padx=4)
-        ttk.Label(f, text="旋转角度", foreground="#666").grid(row=5, column=4, sticky="w", padx=(10, 0))
-        ttk.Spinbox(f, from_=-90, to=90, increment=5, textvariable=self.v["wm_rotate"],
-                    width=6, command=self._refresh_preview).grid(row=5, column=5, sticky="w")
-        ttk.Label(f, text="平铺密度：值越小水印越密；旋转：平铺时常配 30° 做斜铺防盗图",
-                  foreground="#888", font=("Segoe UI", 8)) \
-            .grid(row=6, column=0, columnspan=6, sticky="w", pady=(2, 0))
+        if IS_PRO:
+            ttk.Label(f, text="Logo宽比例", foreground="#666").grid(row=4, column=4, sticky="w", padx=(10, 0))
+            ttk.Spinbox(f, from_=0.02, to=1.0, increment=0.01, textvariable=self.v["wm_scale"],
+                        width=6, command=self._refresh_preview).grid(row=4, column=5, sticky="w")
+        # 右侧第三排：平铺密度 / 旋转角度(平铺时生效,防盗图斜铺)——IS_PRO=1 时显示(2.2)
+        # 默认藏起;提示语也只在 IS_PRO=1 时显示(避免描述不存在的控件)。
+        if IS_PRO:
+            ttk.Label(f, text="平铺密度").grid(row=5, column=2, sticky="w")
+            ttk.Spinbox(f, from_=1.2, to=5.0, increment=0.1, textvariable=self.v["wm_tile_density"],
+                        width=6, command=self._refresh_preview).grid(row=5, column=3, sticky="w", padx=4)
+            ttk.Label(f, text="旋转角度", foreground="#666").grid(row=5, column=4, sticky="w", padx=(10, 0))
+            ttk.Spinbox(f, from_=-90, to=90, increment=5, textvariable=self.v["wm_rotate"],
+                        width=6, command=self._refresh_preview).grid(row=5, column=5, sticky="w")
+            ttk.Label(f, text="平铺密度：值越小水印越密；旋转：平铺时常配 30° 做斜铺防盗图",
+                      foreground="#888", font=("Segoe UI", 8)) \
+                .grid(row=6, column=0, columnspan=6, sticky="w", pady=(2, 0))
 
     def _build_pos_picker(self, parent):
         """3×3 九宫格 + 平铺按钮，直观选水印位置（替代字母下拉）。"""
@@ -448,8 +453,6 @@ class ImgcGUI:
         bf.grid(row=3, column=0, columnspan=2, sticky="w")
         ttk.Button(bf, text="导入配置…", command=self._import_config).pack(side="left")
         ttk.Button(bf, text="导出配置…", command=self._export_config).pack(side="left", padx=4)
-        ttk.Label(f, text="导入/导出 config.py，与命令行 -c 共享同一套参数",
-                  foreground="#888").grid(row=4, column=0, columnspan=2, sticky="w")
         ttk.Separator(f, orient="horizontal").grid(row=5, column=0, columnspan=2, sticky="ew", pady=(8, 6))
         ttk.Label(f, text="报告导出").grid(row=6, column=0, sticky="w")
         ttk.Entry(f, textvariable=self.v["report_path"], width=28).grid(row=6, column=1, sticky="ew", padx=4)
@@ -547,8 +550,10 @@ class ImgcGUI:
             from imgc.constants import DEFAULT_CONFIG
             cfg = dict(DEFAULT_CONFIG)
             cfg.update(self._overrides())
-            # supported_exts 是内部常量；progress 是 GUI 专用覆盖，都不该写进 CLI 配置
-            skip = {"supported_exts", "progress"}
+            # 这些是内部常量 / GUI 专用 / 机器相关字段,不该写进可移植的 CLI 配置
+            # (与 _preset_params 的 skip 集一致:out_dir/report_path/dry_run 写进导出配置,
+            #  别机加载会 dry_run=True 不写盘、或指向不存在的目录)
+            skip = {"supported_exts", "progress", "out_dir", "report_path", "dry_run"}
             lines = [
                 "# -*- coding: utf-8 -*-",
                 '"""图片压缩配置（由 GUI 导出）。可直接 `imgc-cli -c 本文件 …` 加载，或复制回根目录 config.py。"""',
@@ -886,7 +891,7 @@ class ImgcGUI:
     def _fit_to_canvas(self, img, canvas):
         cw = max(canvas.winfo_width(), 240)
         ch = max(canvas.winfo_height(), 180)
-        img.thumbnail((cw - 8, ch - 8), Image.LANCZOS)
+        img.thumbnail((cw - 8, ch - 8), _resample())
         return img, cw, ch
 
     def _show_on(self, canvas, img, hold_attr, caption=None):
@@ -907,6 +912,7 @@ class ImgcGUI:
         """跑流水线（转正→改尺寸→水印→编码→解码）返回预览图，反映真实压缩画质。
         加速：编码前等比缩到 _PREVIEW_MAX_SIDE 内（AVIF/JXL 等慢编码器快数倍，
         水印比例保持一致）；无损格式(PNG/lossless)像素无损失，直接返回水印后图、跳过编码往返。"""
+        cfg = _enforce_community(cfg)   # 默认:预览也不显示 Logo/旋转/平铺密度效果
         with Image.open(path) as im:
             fmt_cfg = str(cfg["output_format"]).upper()
             if fmt_cfg == "AUTO":
@@ -1099,7 +1105,19 @@ class ImgcGUI:
 
 
 def main():
-    root = TkinterDnD.Tk() if _DND else tk.Tk()
+    global _DND
+    if _DND:
+        try:
+            root = TkinterDnD.Tk()
+        except Exception as e:
+            # 原生 tkdnd 库缺失/损坏时 TkinterDnD.Tk() 会抛 TclError;降级为普通窗口
+            # (拖拽不可用,但仍能用按钮添加文件),避免启动即崩且无恢复路径
+            print(f"⚠️ 拖拽支持初始化失败（{e}），改用普通窗口；仍可用按钮添加文件。",
+                  file=sys.stderr)
+            _DND = False
+            root = tk.Tk()
+    else:
+        root = tk.Tk()
     ImgcGUI(root)
     root.mainloop()
 

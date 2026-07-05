@@ -10,14 +10,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "imgc"
-version = "0.1.0"
+version = "0.2.0"
 description = "图片极致压缩工具：EXIF 转正 → 可选缩放 → 单次编码(JPEG/WEBP/AVIF/JXL/PNG/AUTO)"
 readme = "README.md"
 requires-python = ">=3.8"
-license = { text = "MIT" }
+license = { text = "AGPL-3.0-or-later" }
 authors = [{ name = "imgc" }]
 keywords = ["image", "compression", "avif", "jxl", "webp", "pillow"]
 classifiers = [
+    "License :: OSI Approved :: GNU Affero General Public License v3 or later (AGPLv3+)",
     "Programming Language :: Python :: 3",
     "Topic :: Multimedia :: Graphics",
     "Operating System :: Microsoft :: Windows",

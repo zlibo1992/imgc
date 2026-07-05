@@ -6,6 +6,7 @@ import os
 import sys
 import time
 
+from .constants import _enforce_community
 from .config import load_config
 from .core import _run_one, build_out_stem, collect_images
 from .jpeg_opt import mozjpeg_backend
@@ -44,7 +45,10 @@ def _print_result(i, total, r, verbose):
     elif r.get("skipped") == "exists":
         print(f"[{i}/{total}] ⏭  {name} 输出已存在，跳过")
     elif r.get("skipped") == "larger":
-        print(f"[{i}/{total}] ⏭  {name} 压后更大，保留原图")
+        msg = f"[{i}/{total}] ⏭  {name} 压后更大，保留原图"
+        if r.get("out_path"):
+            msg += "（已按新名复制到输出目录）"
+        print(msg)
     else:
         w, h = r["final_size"]
         print(f"[{i}/{total}] ✅ {name}  →  {os.path.basename(r['out_path'])}")
@@ -63,7 +67,10 @@ def _brief_note(r):
     if r.get("skipped") == "exists":
         return f"  ⏭  {name} 输出已存在，跳过"
     if r.get("skipped") == "larger":
-        return f"  ⏭  {name} 压后更大，保留原图"
+        note = f"  ⏭  {name} 压后更大，保留原图"
+        if r.get("out_path"):
+            note += "（已按新名复制到输出目录）"
+        return note
     return None
 
 
@@ -111,7 +118,7 @@ def _summarize(results, elapsed, dry_run=False):
 
 def _print_report(results, elapsed, dry_run=False):
     """打印批处理压缩报告：总量 / 均省 / 最佳最差 / 按格式 / 耗时。
-    dry_run=True 时改为“预演报告”，用词换成“将写出/将省”，并标注未写盘。"""
+    dry_run=True 时改为"预演报告"，用词换成"将写出/将省"，并标注未写盘。"""
     s = _summarize(results, elapsed, dry_run)
     verb = "将写出" if dry_run else "写出"
     print("\n" + "═" * 42)
@@ -309,20 +316,24 @@ def _maybe_write_report(results, cfg, verbose, elapsed=None, dry_run=False):
 
 
 def _resolve_out_names(files, cfg):
-    """按命名模板为每个文件预分配输出名（不含扩展名），并在同一输出目录内解决重名。
-    未启用模板时返回全 None（由 compress_image 走 {原名}_compressed）。
-    序号在主进程按输入顺序分配，保证并行下稳定；日期/时间全批统一。"""
-    if not cfg.get("output_name"):
-        return [None] * len(files)
+    """为每个文件预分配输出名(不含扩展名),并在同一输出目录内解决重名。
+    启用模板时按模板生成;未启用时用 {原名}_compressed。两种情况都做同目录去重
+    (重名 → -1/-2…),以免同名异扩展名输入(如 photo.jpg+photo.png 都转同一格式)
+    输出冲突、并行下写竞争丢数据。序号在主进程按输入顺序分配,保证并行下稳定;
+    日期/时间全批统一。"""
     now = datetime.datetime.now()
     start = cfg.get("rename_seq_start", 1) or 1
     pad = cfg.get("rename_seq_pad", 0) or 0
+    template = cfg.get("output_name")
     seen = {}                                   # (目录, 小写stem) -> 已用次数
     names = []
     for idx, f in enumerate(files):
         orig = os.path.splitext(os.path.basename(f))[0]
         parent = os.path.basename(os.path.dirname(os.path.abspath(f)))
-        stem = build_out_stem(cfg["output_name"], orig, start + idx, pad, parent, now)
+        if template:
+            stem = build_out_stem(template, orig, start + idx, pad, parent, now)
+        else:
+            stem = f"{orig}_compressed"
         out_dir = cfg.get("out_dir") or os.path.dirname(os.path.abspath(f))
         key = (out_dir, stem.lower())
         n = seen.get(key, 0)
@@ -349,6 +360,7 @@ def compress(inputs, config=None, config_path=None, preset=None, verbose=True, o
         inputs = [inputs]
     cfg = dict(config) if config is not None else load_config(config_path, preset=preset)
     cfg.update({k: v for k, v in overrides.items() if v is not None})
+    cfg = _enforce_community(cfg)   # 默认:Logo/平铺密度/旋转字段从 CLI/config/API 进来也拒(2.2)
 
     files = collect_images(inputs, cfg["recursive"], cfg["supported_exts"])
     if not files:

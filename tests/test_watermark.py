@@ -2,7 +2,8 @@
 """水印纯函数 + 集成测试。
 
 覆盖九宫格定位、平铺网格、颜色解析、旋转、字体解析/降级，以及
-apply_watermark 的启用判定、文字/Logo 叠加、平铺、旋转、alpha 保留。
+apply_watermark 的启用判定、文字叠加、平铺、旋转、alpha 保留。
+Logo 图片水印经扩展点提供(渲染器由扩展包注册),此处只验"未注册则忽略"。
 仅依赖 Pillow，不触碰可选编解码插件。
 
 运行：在 image_compress/ 目录下  pytest tests/test_watermark.py -q
@@ -79,11 +80,12 @@ class TestRotated:
         layer = Image.new("RGBA", (50, 30), (255, 0, 0, 255))
         assert wm._rotated(layer, {"wm_rotate": 0}) is layer
 
-    def test_nonzero_keeps_canvas_size(self):
-        # expand=False → 旋转后画布尺寸不变
+    def test_nonzero_grows_canvas_to_fit(self):
+        # expand=True → 旋转后画布扩大到容纳整个旋转图层,不裁切四角
         layer = Image.new("RGBA", (60, 40), (255, 0, 0, 255))
         out = wm._rotated(layer, {"wm_rotate": 30})
-        assert out.size == (60, 40)
+        assert out.size[0] >= 60 and out.size[1] >= 40   # 只扩不缩
+        assert out.size != (60, 40)                       # 30° 旋转投影 > 原边长,必变大
 
     def test_garbage_rotate_treated_as_zero(self):
         layer = Image.new("RGBA", (60, 40), (255, 0, 0, 255))
@@ -162,13 +164,24 @@ class TestApplyWatermark:
                                       "wm_position": "tile"})
         assert out.size == (300, 200)
 
+    def test_rotate_non_tile_still_renders(self):
+        # 非平铺 + 旋转:文字应仍出现在画面上(曾因绕全画布旋转 + 按原 bbox 定位而偏出画)
+        im = _solid(300, 200, color=(0, 0, 0))
+        out = wm.apply_watermark(im, {"watermark": True, "wm_text": "ROTATED",
+                                      "wm_opacity": 1.0, "wm_rotate": 30,
+                                      "wm_position": "se"})
+        assert out.size == (300, 200)
+        assert ImageChops.difference(im, out).getbbox() is not None   # 旋转后仍可见
+
     def test_rgba_input_preserves_alpha(self):
         im = _solid(200, 100, mode="RGBA", color=(0, 0, 0, 255))
         out = wm.apply_watermark(im, {"watermark": True, "wm_text": "A",
                                       "wm_opacity": 1.0})
         assert out.mode == "RGBA"
 
-    def test_logo_watermark_changes_pixels(self, tmp_path):
+    def test_logo_ignored_without_pro_drawer(self, tmp_path):
+        # 未注册 Logo drawer → wm_image 被忽略,像素不变(不报错)。
+        # 真正的 Logo 渲染测试在扩展包的测试里(注册 drawer 后才渲得出)。
         logo = Image.new("RGBA", (40, 40), (255, 0, 0, 255))
         logo_path = tmp_path / "logo.png"
         logo.save(logo_path)
@@ -176,11 +189,4 @@ class TestApplyWatermark:
         out = wm.apply_watermark(im, {"watermark": True, "wm_image": str(logo_path),
                                       "wm_opacity": 1.0, "wm_scale": 0.2,
                                       "wm_position": "se"})
-        assert ImageChops.difference(im, out).getbbox() is not None
-
-    def test_missing_logo_silently_skipped(self):
-        # 缺 logo 文件、又无文字 → 静默跳过，像素与原图一致（不报错）
-        im = _solid(200, 100, color=(10, 20, 30))
-        out = wm.apply_watermark(im, {"watermark": True, "wm_image": "/no/such.png",
-                                      "wm_opacity": 1.0})
         assert ImageChops.difference(im, out).getbbox() is None

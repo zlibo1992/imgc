@@ -4,9 +4,9 @@
 与 tests/test_imgc.py（纯函数单测）的区别：
   - 单测隔离测 apply_resize / resolve_auto_format 等纯函数，不碰文件、不碰编解码器；
   - 这里的测试真正打开图像 → 转正/缩放 → 水印 → 编码 → 写盘 → 重新打开解码，
-    验证“最终产出的文件”格式对、可解码、尺寸对、体积达标、像素无损往返等。
+    验证"最终产出的文件"格式对、可解码、尺寸对、体积达标、像素无损往返等。
 
-依赖按已装插件自动跳过：AVIF/JXL/HEIC 没装就 skip，不报错（与项目“缺库降级”一致）。
+依赖按已装插件自动跳过：AVIF/JXL/HEIC 没装就 skip，不报错（与项目"缺库降级"一致）。
 运行：pytest tests/integration/
 """
 import base64
@@ -30,7 +30,7 @@ need_jxl = pytest.mark.skipif("JXL" not in _HAVE, reason="未安装 pillow-jxl-p
 # ===================== 样本图 fixtures =====================
 @pytest.fixture
 def photo(tmp_path):
-    """“照片”样图：渐变 + 噪点，颜色数远超 4096 → AUTO 判为照片。"""
+    """"照片"样图：渐变 + 噪点，颜色数远超 4096 → AUTO 判为照片。"""
     np = pytest.importorskip("numpy")          # E2E 依赖真实环境；缺 numpy 则跳过
     w, h = 480, 360
     xs = np.tile(np.linspace(0, 255, w, dtype=np.uint8), (h, 1))
@@ -47,7 +47,7 @@ def photo(tmp_path):
 
 @pytest.fixture
 def graphic(tmp_path):
-    """“图形”样图：少量纯色块 → 颜色数 ≤ 4096 → AUTO 判为图形走无损 WEBP。"""
+    """"图形"样图：少量纯色块 → 颜色数 ≤ 4096 → AUTO 判为图形走无损 WEBP。"""
     img = Image.new("RGB", (200, 150), (30, 60, 120))
     d = ImageDraw.Draw(img)
     d.rectangle([20, 20, 90, 90], fill=(220, 40, 40))
@@ -158,6 +158,21 @@ def test_skip_if_larger_keeps_original(tmp_path):
     assert r["skipped"] == "larger"
     assert r["out_path"] is None
     assert os.listdir(str(out)) == []              # 输出目录保持空
+
+
+def test_skip_if_larger_rename_copies_original(tmp_path):
+    """重命名 + skip_if_larger:跳过的文件按新名复制原图到输出目录,输出集完整。"""
+    tiny = tmp_path / "tiny.png"
+    Image.new("RGB", (8, 8), (200, 50, 50)).save(tiny, format="PNG")
+    out = tmp_path / "out"; out.mkdir()
+    r = compress_image(str(tiny), out_dir=str(out), output_format="JPEG",
+                       output_name="renamed_{seq}")
+    assert r["skipped"] == "larger"
+    # 原图按新名复制到输出目录(用原图扩展名 .png,因为内容是原图)
+    assert r["out_path"] is not None
+    assert os.path.basename(r["out_path"]) == "renamed_001.png"
+    assert os.path.exists(r["out_path"])
+    assert open(r["out_path"], "rb").read() == tiny.read_bytes()
 
 
 # ===================== dry-run 不写盘 =====================

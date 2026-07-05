@@ -2,6 +2,10 @@
 """常量与默认配置（无外部依赖，供全包共享）。"""
 import os
 
+# 高级档开关:False=默认(基础档);True=启用高级档(Logo 水印等)。
+# 用环境变量 IMGC_PRO=1 临时启用,方便对比两版 UI。
+IS_PRO = os.environ.get("IMGC_PRO", "").strip() in ("1", "true", "yes")
+
 # 各输出格式对应的扩展名
 _FORMAT_EXT = {"JPEG": ".jpg", "WEBP": ".webp", "AVIF": ".avif", "JXL": ".jxl", "PNG": ".png"}
 # 支持无损编码的格式
@@ -94,3 +98,21 @@ PRESETS = {
         "strip_metadata": True,
     },
 }
+
+
+def _enforce_community(cfg):
+    """压缩层强制:默认(未启用高级档)时把 Logo/平铺密度/旋转字段复位,不论从 GUI/CLI/API 哪进来。
+
+    与 GUI 的 IS_PRO 显隐(仅"建议")互补 —— 这里是"墙":即便 config.py 里写了
+    wm_image,默认跑出来也没有 Logo 水印。
+    报告导出不受影响,此处不动 report_path。
+    IS_PRO=True 时原样返回(不改调用方 dict)。
+    """
+    if IS_PRO:
+        return cfg
+    cfg = dict(cfg)                       # 不改调用方的 dict
+    # 未启用高级档时复位:Logo 图片水印 / 平铺密度调参 / 旋转防盗图斜铺
+    cfg["wm_image"] = None
+    cfg["wm_rotate"] = 0
+    cfg["wm_tile_density"] = DEFAULT_CONFIG["wm_tile_density"]
+    return cfg

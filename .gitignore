@@ -26,5 +26,8 @@ Thumbs.db
 .DS_Store
 
 
-# git说明
-git_说明.md
+# 本地内部文档(策略/笔记,不进公开仓库)
+private/
+
+# 本地扩展开发骨架(不入公开仓库)
+_local_ext/

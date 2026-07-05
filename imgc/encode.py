@@ -101,7 +101,7 @@ def _prepare(img, cfg, fmt):
         img = ImageOps.exif_transpose(img)          # 按 EXIF 方向转正
     if fmt in _ALPHA_FORMATS:
         # 支持透明的格式：保留 alpha，仅把调色板等特殊模式转成通用模式
-        if img.mode == "P":
+        if img.mode in ("P", "PA"):
             img = img.convert("RGBA")
         elif img.mode not in ("RGB", "RGBA", "L", "LA"):
             img = img.convert("RGB")
@@ -115,7 +115,7 @@ def _prepare(img, cfg, fmt):
 
 # ===================== 自动格式选择 =====================
 def _has_alpha(img):
-    return img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info)
+    return img.mode in ("RGBA", "LA", "PA") or (img.mode == "P" and "transparency" in img.info)
 
 
 def resolve_auto_format(img, cfg):
@@ -131,8 +131,11 @@ def resolve_auto_format(img, cfg):
 
     # 缩略图上统计颜色数：多于阈值 → 返回 None → 判为“照片”
     probe = img.convert("RGB")
-    probe.thumbnail((200, 200), Image.NEAREST)
-    is_graphic = probe.getcolors(maxcolors=4096) is not None
+    try:
+        probe.thumbnail((200, 200), Image.NEAREST)
+        is_graphic = probe.getcolors(maxcolors=4096) is not None
+    finally:
+        probe.close()
 
     if is_graphic and not target:
         fmt = "WEBP" if "WEBP" in avail else "PNG"
@@ -269,9 +272,9 @@ def _encode_to_target(img, fmt, cfg, target_bytes, meta=None):
         # 慢档最低也超标 → 缩尺寸后重试
         w, h = working.size
         if max(w, h) <= _MIN_SIDE:
-            # 已缩到下限仍超标，返回最低质量兜底
-            return _encode(working, fmt, _Q_MIN, cfg, meta), working.size
-        working = working.resize((max(1, int(w * 0.8)), max(1, int(h * 0.8))), Image.LANCZOS)
+            # 已缩到下限仍超标，返回最低质量兜底(data 与 266 行同参数编码,复用即可)
+            return data, working.size
+        working = working.resize((max(1, int(w * 0.8)), max(1, int(h * 0.8))), _resample())
 
 
 # ===================== 动图保帧编码 =====================

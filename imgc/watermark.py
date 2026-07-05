@@ -10,7 +10,21 @@ import os
 from PIL import Image, ImageColor, ImageDraw, ImageFont
 
 from .constants import WM_POSITIONS_9
-from .encode import _resample
+
+# ---- Logo 图片水印渲染扩展点 ----
+# Logo 渲染经 register_logo_drawer 注册;未注册则 apply_watermark
+# 收到 wm_image 时静默跳过(不渲 Logo)。
+_PRO_LOGO_DRAWER = None
+
+
+def register_logo_drawer(fn):
+    """注册 Logo 渲染器(由扩展包调用)。
+
+    签名:fn(overlay, cfg, logo_path, W, H, opacity, pos, margin) → None(直接画到 overlay 上)。
+    """
+    global _PRO_LOGO_DRAWER
+    _PRO_LOGO_DRAWER = fn
+
 
 # 自动查找的系统字体候选(优先含中文字形者)
 _WIN_FONT_CANDIDATES = ["msyh.ttc", "msyhbd.ttc", "simhei.ttf", "simsun.ttc",
@@ -99,16 +113,18 @@ def _tile_points(W, H, bw, bh, density=2.0):
 
 
 def _rotated(layer, cfg):
-    """按 wm_rotate 旋转水印图层（绕中心），返回新图层（画布同尺寸）。负角逆时针。"""
+    """按 wm_rotate 旋转水印图层(绕中心),返回新图层。负角逆时针。
+
+    expand=True:画布扩大到容纳整个旋转图层,不裁切四角;调用方按返回图层实际尺寸
+    定位/平铺(旋转后尺寸变大)。
+    """
     try:
         ang = float(cfg.get("wm_rotate") or 0)
     except (TypeError, ValueError):
         ang = 0
     if not ang:
         return layer
-    W, H = layer.size
-    rot = layer.rotate(ang, resample=Image.BICUBIC, expand=False, fillcolor=(0, 0, 0, 0))
-    return rot
+    return layer.rotate(ang, resample=Image.BICUBIC, expand=True, fillcolor=(0, 0, 0, 0))
 
 
 def _draw_text(overlay, cfg, text, W, H, opacity, pos, margin):
@@ -133,34 +149,14 @@ def _draw_text(overlay, cfg, text, W, H, opacity, pos, margin):
         for x, y in _tile_points(W, H, bw2, bh2, density):
             overlay.alpha_composite(block, (x, y))
     else:
-        block = _rotated(tmp, cfg)
-        x, y = _anchor_xy(pos, W, H, bw, bh, margin)
+        block = tmp.crop((0, 0, bw, bh))     # 紧文字 bbox,与平铺一致
+        block = _rotated(block, cfg)          # expand=True → 扩大画布、不裁角
+        bx, by = block.size
+        x, y = _anchor_xy(pos, W, H, bx, by, margin)
         overlay.alpha_composite(block, (x, y))
 
 
-def _draw_logo(overlay, cfg, logo_path, W, H, opacity, pos, margin):
-    if not (logo_path and os.path.isfile(logo_path)):
-        return                                        # 缺 logo 文件：静默跳过
-    try:
-        with Image.open(logo_path) as lg:
-            lg = lg.convert("RGBA")
-    except Exception:
-        return
-    tw = max(1, int(W * float(cfg.get("wm_scale") or 0.15)))
-    th = max(1, int(lg.height * tw / lg.width))
-    lg = lg.resize((tw, th), _resample())
-    if opacity < 1:                                   # 按透明度整体调低 alpha
-        alpha = lg.split()[3].point(lambda p: int(p * opacity))
-        lg.putalpha(alpha)
-    density = cfg.get("wm_tile_density", 2.0)
-    if pos == "tile":
-        block = _rotated(lg, cfg)
-        bw2, bh2 = block.size
-        for x, y in _tile_points(W, H, bw2, bh2, density):
-            overlay.alpha_composite(block, (x, y))
-    else:
-        x, y = _anchor_xy(pos, W, H, tw, th, margin)
-        overlay.alpha_composite(_rotated(lg, cfg), (x, y))
+# Logo 图片水印渲染经扩展点提供(见模块顶部 register_logo_drawer)。
 
 
 def apply_watermark(img, cfg):
@@ -181,8 +177,8 @@ def apply_watermark(img, cfg):
         pos = "se"
     margin = int(min(W, H) * float(cfg.get("wm_margin", 0.03)))
 
-    if logo:
-        _draw_logo(overlay, cfg, logo, W, H, opacity, pos, margin)
+    if logo and _PRO_LOGO_DRAWER is not None:
+        _PRO_LOGO_DRAWER(overlay, cfg, logo, W, H, opacity, pos, margin)
     if text:
         _draw_text(overlay, cfg, text, W, H, opacity, pos, margin)
 

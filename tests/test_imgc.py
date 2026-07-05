@@ -53,6 +53,24 @@ class TestBuildOutStem:
         assert out == "cam-img-07-20260702-090000"
 
 
+    def test_reserved_name_suffixed(self):
+        # Windows 保留名(CON/PRN/AUX/NUL/COM1-9/LPT1-9)加后缀避开,大小写不敏感
+        assert build_out_stem('CON', 'img', 1, 1, 'p') == 'CON_'
+        assert build_out_stem('con', 'img', 1, 1, 'p') == 'con_'
+        assert build_out_stem('COM1', 'img', 1, 1, 'p') == 'COM1_'
+        assert build_out_stem('LPT9', 'img', 1, 1, 'p') == 'LPT9_'
+        # 非保留名不动(CONsole 不等于 CON)
+        assert build_out_stem('CONsole', 'img', 1, 1, 'p') == 'CONsole'
+
+    def test_trailing_dots_stripped(self):
+        # 末尾点号/空白被清掉(Windows 写盘会 trim,主动清避免不一致)
+        assert build_out_stem('photo.', 'img', 1, 1, 'p') == 'photo'
+        assert build_out_stem('photo..', 'img', 1, 1, 'p') == 'photo'
+        assert build_out_stem('photo . ', 'img', 1, 1, 'p') == 'photo'
+        # 全是点/空白 → 回退到原名
+        assert build_out_stem('...', 'orig', 1, 1, 'p') == 'orig'
+
+
 # ===================== out_name 路径清理（防遍历） =====================
 def test_out_name_sanitized_against_traversal(tmp_path):
     """库 API 直接传 out_name='../evil/x' 也会被清理：输出落在 out_dir 内、无 .. 。"""
